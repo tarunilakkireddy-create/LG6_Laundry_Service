@@ -11,7 +11,9 @@
     "create-admin:mongo": "node scripts/createMongoAdmin.js",
     "create-expired-token": "node scripts/createExpiredToken.js",
     "test:mongodb": "node --test tests/mongodb-api.test.js",
-    "test": "node --test"
+    "test": "node --test",
+    "seed:mongo:services": "node -r dotenv/config seedMongoServices.js",
+    "seed:mongo:prices": "node -r dotenv/config seedMongoGarmentPrices.js"
   },
   "keywords": [
     "laundry",

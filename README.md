@@ -110,7 +110,7 @@ MongoDB has its own Mongoose models, controllers, and routers. It does not repla
 
 ```powershell
 $env:DATABASE_PHASE = 'mongodb'
-$env:MONGODB_URI = 'mongodb://127.0.0.1:27017/lg6_laundry?replicaSet=rs0'
+$env:MONGODB_URI = 'mongodb://127.0.0.1:27017/lg6_laundry_service?replicaSet=rs0'
 npm start
 ```
 
@@ -323,3 +323,4 @@ Do not attribute work to a teammate unless that teammate actually made the commi
 | Automated tests | SQLite and MongoDB tests present; Mongo API tests require a replica-set test URI |
 | Postman collection/environment and README | Included |
 | `v1-sqlite`, `v2-mongodb` Git tags | Created; both currently point to the initial commit |
+
