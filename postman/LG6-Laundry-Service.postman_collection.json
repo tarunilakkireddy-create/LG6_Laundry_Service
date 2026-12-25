@@ -1,0 +1,424 @@
+{
+  "info": {
+    "_postman_id": "d0ce0919-49d5-4db4-b37c-95c3eb5a2ac5",
+    "name": "LG-6 Laundry Pickup and Delivery Service",
+    "description": "SQLite and MongoDB phase requests. Set the environment baseUrl, use admin bootstrap for admin-only requests, and run MongoDB queries only with DATABASE_PHASE=mongodb.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "adminToken", "value": "" },
+    { "key": "customerToken", "value": "" },
+    { "key": "otherCustomerToken", "value": "" },
+    { "key": "otherCustomerEmail", "value": "other-customer@example.test" },
+    { "key": "otherCustomerPassword", "value": "OtherCustomerPassword123!" },
+    { "key": "customerId", "value": "" },
+    { "key": "deliveryStaffToken", "value": "" },
+    { "key": "invalidToken", "value": "invalid.token.value" },
+    { "key": "expiredToken", "value": "" },
+    { "key": "adminEmail", "value": "" },
+    { "key": "adminPassword", "value": "" },
+    { "key": "customerEmail", "value": "customer@example.test" },
+    { "key": "customerPassword", "value": "CustomerPassword123!" },
+    { "key": "serviceId", "value": "1" },
+    { "key": "garmentPriceId", "value": "1" },
+    { "key": "pickupSlotId", "value": "1" },
+    { "key": "orderId", "value": "1" },
+    { "key": "orderItemId", "value": "1" },
+    { "key": "deliveryId", "value": "1" },
+    { "key": "deliveryStaffId", "value": "1" },
+    { "key": "managedUserId", "value": "1" },
+    { "key": "reportDate", "value": "2026-12-24" }
+  ],
+  "item": [
+    {
+      "name": "Authentication and authorization checks",
+      "item": [
+        {
+          "name": "Register customer",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('Created customer', function () { pm.response.to.have.status(201); });", "if (pm.response.code === 201) { pm.environment.set('customerToken', pm.response.json().data.token); pm.environment.set('customerId', pm.response.json().data.user.id); }"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Postman Customer\",\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\",\"role\":\"admin\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Duplicate registration (expect 409)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Duplicate\",\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Customer login",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('Login succeeded', function () { pm.response.to.have.status(200); });", "if (pm.response.code === 200) pm.environment.set('customerToken', pm.response.json().data.token);"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Register second customer for ownership check",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.environment.set('otherCustomerToken', pm.response.json().data.token);"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Other Customer\",\"email\":\"{{otherCustomerEmail}}\",\"password\":\"{{otherCustomerPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/register"
+          }
+        },
+        {
+          "name": "Incorrect password (expect 401)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{customerEmail}}\",\"password\":\"incorrect-password\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Admin login",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('Admin login succeeded', function () { pm.response.to.have.status(200); });", "if (pm.response.code === 200) pm.environment.set('adminToken', pm.response.json().data.token);"], "type": "text/javascript" } }],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"email\":\"{{adminEmail}}\",\"password\":\"{{adminPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/auth/login"
+          }
+        },
+        {
+          "name": "Profile without JWT (expect 401)",
+          "request": { "method": "GET", "url": "{{baseUrl}}/api/auth/profile" }
+        },
+        {
+          "name": "Profile with invalid JWT (expect 401)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{invalidToken}}" }],
+            "url": "{{baseUrl}}/api/auth/profile"
+          }
+        },
+        {
+          "name": "Profile with valid customer JWT",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/api/auth/profile"
+          }
+        },
+        {
+          "name": "Expired JWT (expect 401; create token with helper script)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{expiredToken}}" }],
+            "url": "{{baseUrl}}/api/auth/profile"
+          }
+        },
+        {
+          "name": "Customer cannot manage services (expect 403)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{customerToken}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\"service_name\":\"Forbidden Service\",\"description\":\"\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/api/services"
+          }
+        },
+        {
+          "name": "Logout customer",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }],
+            "url": "{{baseUrl}}/api/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Shared read endpoints",
+      "item": [
+        { "name": "Health", "request": { "method": "GET", "url": "{{baseUrl}}/" } },
+        { "name": "List services", "request": { "method": "GET", "url": "{{baseUrl}}/api/services" } },
+        { "name": "List garment prices", "request": { "method": "GET", "url": "{{baseUrl}}/api/garment-prices" } },
+        { "name": "Garment prices JOIN/details", "request": { "method": "GET", "url": "{{baseUrl}}/api/garment-prices/details" } },
+        { "name": "List pickup slots", "request": { "method": "GET", "url": "{{baseUrl}}/api/pickup-slots" } }
+      ]
+    },
+    {
+      "name": "SQLite CRUD and order workflows",
+      "description": "These request bodies use the SQLite snake_case field names.",
+      "item": [
+        {
+          "name": "Admin - create service",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('serviceId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"service_name\":\"Postman Service\",\"description\":\"CRUD test\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/services" }
+        },
+        {
+          "name": "Admin - update service",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"service_name\":\"Postman Service\",\"description\":\"Updated\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/services/{{serviceId}}" }
+        },
+        { "name": "Read service", "request": { "method": "GET", "url": "{{baseUrl}}/api/services/{{serviceId}}" } },
+        {
+          "name": "Admin - delete service",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/services/{{serviceId}}" }
+        },
+        {
+          "name": "Admin - create garment price",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('garmentPriceId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"garment_name\":\"Test Garment\",\"service_id\":1,\"price\":12.5}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/garment-prices" }
+        },
+        {
+          "name": "Admin - update garment price",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"garment_name\":\"Test Garment\",\"service_id\":1,\"price\":13}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/garment-prices/{{garmentPriceId}}" }
+        },
+        { "name": "Read garment price", "request": { "method": "GET", "url": "{{baseUrl}}/api/garment-prices/{{garmentPriceId}}" } },
+        {
+          "name": "Admin - delete garment price",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/garment-prices/{{garmentPriceId}}" }
+        },
+        {
+          "name": "Admin - create pickup slot",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('pickupSlotId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"slot_date\":\"2099-12-25\",\"start_time\":\"09:00\",\"end_time\":\"11:00\",\"capacity\":10}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/pickup-slots" }
+        },
+        {
+          "name": "Admin - update pickup slot",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"slot_date\":\"2099-12-25\",\"start_time\":\"09:00\",\"end_time\":\"11:00\",\"capacity\":12}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/pickup-slots/{{pickupSlotId}}" }
+        },
+        { "name": "Read pickup slot", "request": { "method": "GET", "url": "{{baseUrl}}/api/pickup-slots/{{pickupSlotId}}" } },
+        {
+          "name": "Admin - delete pickup slot",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/pickup-slots/{{pickupSlotId}}" }
+        },
+        {
+          "name": "Customer - create order (server calculates total)",
+          "event": [{ "listen": "test", "script": { "exec": ["pm.test('Order created with server total', function () { pm.response.to.have.status(201); });", "if (pm.response.code === 201) pm.collectionVariables.set('orderId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"pickup_slot_id\":{{pickupSlotId}},\"pickup_address\":\"123 Test Street\",\"items\":[{\"garment_price_id\":{{garmentPriceId}},\"quantity\":2}]}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/orders" }
+        },
+        {
+          "name": "Customer - try sending total (expect 400)",
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"pickup_slot_id\":{{pickupSlotId}},\"pickup_address\":\"123 Test Street\",\"total_amount\":0,\"items\":[{\"garment_price_id\":{{garmentPriceId}},\"quantity\":1}]}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/orders" }
+        },
+        { "name": "List own orders", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders" } },
+        { "name": "Order JOIN/details", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/details" } },
+        { "name": "Other customer cannot access this order (expect 404)", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{otherCustomerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/details" } },
+        { "name": "Download own invoice", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/invoice" } },
+        {
+          "name": "Admin - advance order status",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"status\":\"Confirmed\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/orders/{{orderId}}" }
+        },
+        {
+          "name": "Customer - cancel eligible own order",
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/cancel" }
+        },
+        {
+          "name": "Admin - delete order",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}" }
+        },
+        { "name": "List own order items", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/order-items" } },
+        { "name": "Read own order item", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/order-items/{{orderItemId}}" } },
+        {
+          "name": "Admin - create order item",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('orderItemId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"order_id\":{{orderId}},\"garment_price_id\":{{garmentPriceId}},\"quantity\":1}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/order-items" }
+        },
+        {
+          "name": "Admin - update order item",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"garment_price_id\":{{garmentPriceId}},\"quantity\":2}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/order-items/{{orderItemId}}" }
+        },
+        {
+          "name": "Admin - delete order item",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/order-items/{{orderItemId}}" }
+        },
+        { "name": "Admin - list deliveries", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/deliveries" } },
+        { "name": "Admin - read delivery", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/deliveries/{{deliveryId}}" } },
+        {
+          "name": "Admin - create delivery",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('deliveryId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"order_id\":{{orderId}},\"delivery_staff_id\":{{deliveryStaffId}}}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/deliveries" }
+        },
+        {
+          "name": "Delivery staff - progress delivery",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{deliveryStaffToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"delivery_status\":\"picked_up\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/deliveries/{{deliveryId}}" }
+        },
+        {
+          "name": "Admin - delete delivery",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/deliveries/{{deliveryId}}" }
+        },
+        { "name": "Admin - list users", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/users" } },
+        { "name": "Admin - read user", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/users/{{managedUserId}}" } },
+        {
+          "name": "Admin - create user",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('managedUserId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Managed User\",\"email\":\"managed@example.test\",\"password\":\"ManagedPassword123!\",\"role\":\"customer\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
+        },
+        {
+          "name": "Admin - create delivery staff user",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('deliveryStaffId', pm.response.json().data.id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Delivery Staff\",\"email\":\"{{deliveryStaffEmail}}\",\"password\":\"{{deliveryStaffPassword}}\",\"role\":\"delivery_staff\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
+        },
+        {
+          "name": "Delivery staff login",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200) pm.environment.set('deliveryStaffToken', pm.response.json().data.token);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"{{deliveryStaffEmail}}\",\"password\":\"{{deliveryStaffPassword}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/auth/login" }
+        },
+        {
+          "name": "Admin - update user",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Updated User\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users/{{managedUserId}}" }
+        },
+        {
+          "name": "Admin - delete user",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/users/{{managedUserId}}" }
+        },
+        {
+          "name": "SQLite daily workload stream report",
+          "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/reports/daily-workload?date={{reportDate}}" }
+        }
+      ]
+    },
+    {
+      "name": "MongoDB CRUD",
+      "description": "Run with DATABASE_PHASE=mongodb. These requests use camelCase Mongoose fields.",
+      "item": [
+        { "name": "Admin - list users", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/users" } },
+        {
+          "name": "Admin - create delivery staff",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('deliveryStaffId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Delivery Staff\",\"email\":\"delivery@example.test\",\"password\":\"DeliveryPassword123!\",\"role\":\"delivery_staff\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
+        },
+        {
+          "name": "Delivery staff login",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 200) pm.environment.set('deliveryStaffToken', pm.response.json().data.token);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"email\":\"delivery@example.test\",\"password\":\"DeliveryPassword123!\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/auth/login" }
+        },
+        { "name": "Admin - read user", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/users/{{deliveryStaffId}}" } },
+        {
+          "name": "Admin - update user",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Updated Delivery Staff\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users/{{deliveryStaffId}}" }
+        },
+        {
+          "name": "Admin - delete user (after assigned orders are removed)",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/users/{{deliveryStaffId}}" }
+        },
+        { "name": "List active services", "request": { "method": "GET", "url": "{{baseUrl}}/api/services" } },
+        {
+          "name": "Admin - create service",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('serviceId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"serviceName\":\"Mongo Postman Service\",\"description\":\"CRUD test\",\"isActive\":true}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/services" }
+        },
+        { "name": "Read service", "request": { "method": "GET", "url": "{{baseUrl}}/api/services/{{serviceId}}" } },
+        {
+          "name": "Admin - update service",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"description\":\"Updated Mongo service\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/services/{{serviceId}}" }
+        },
+        {
+          "name": "Admin - delete service (after prices are removed)",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/services/{{serviceId}}" }
+        },
+        { "name": "List garment prices", "request": { "method": "GET", "url": "{{baseUrl}}/api/garment-prices" } },
+        { "name": "Garment price details with populated service", "request": { "method": "GET", "url": "{{baseUrl}}/api/garment-prices/details" } },
+        {
+          "name": "Admin - create garment price",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('garmentPriceId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"garmentName\":\"Mongo Shirt\",\"service\":\"{{serviceId}}\",\"price\":20}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/garment-prices" }
+        },
+        { "name": "Read garment price", "request": { "method": "GET", "url": "{{baseUrl}}/api/garment-prices/{{garmentPriceId}}" } },
+        {
+          "name": "Admin - update garment price",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"price\":21}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/garment-prices/{{garmentPriceId}}" }
+        },
+        {
+          "name": "Admin - delete garment price",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/garment-prices/{{garmentPriceId}}" }
+        },
+        { "name": "List pickup slots", "request": { "method": "GET", "url": "{{baseUrl}}/api/pickup-slots" } },
+        {
+          "name": "Admin - create pickup slot",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('pickupSlotId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"slotDate\":\"2099-12-25T00:00:00.000Z\",\"startTime\":\"09:00\",\"endTime\":\"11:00\",\"capacity\":10}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/pickup-slots" }
+        },
+        { "name": "Read pickup slot", "request": { "method": "GET", "url": "{{baseUrl}}/api/pickup-slots/{{pickupSlotId}}" } },
+        {
+          "name": "Admin - update pickup slot",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"capacity\":12}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/pickup-slots/{{pickupSlotId}}" }
+        },
+        {
+          "name": "Admin - delete pickup slot (after orders are removed)",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/pickup-slots/{{pickupSlotId}}" }
+        },
+        {
+          "name": "Customer - create Mongo order",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('orderId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"pickupSlot\":\"{{pickupSlotId}}\",\"pickupAddress\":\"Mongo test address\",\"items\":[{\"garmentPrice\":\"{{garmentPriceId}}\",\"quantity\":2}]}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/orders" }
+        },
+        { "name": "List scoped orders", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders" } },
+        { "name": "Get order details with populated references", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/details" } },
+        { "name": "Download order invoice", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/invoice" } },
+        {
+          "name": "Admin - update order",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"status\":\"Confirmed\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/orders/{{orderId}}" }
+        },
+        {
+          "name": "Customer - cancel pending order",
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}/cancel" }
+        },
+        {
+          "name": "Admin - delete order",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders/{{orderId}}" }
+        },
+        { "name": "List permitted order items", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/order-items" } },
+        {
+          "name": "Admin - create order item",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('orderItemId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"order\":\"{{orderId}}\",\"garmentPrice\":\"{{garmentPriceId}}\",\"quantity\":1}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/order-items" }
+        },
+        {
+          "name": "Admin - update order item",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"garmentPrice\":\"{{garmentPriceId}}\",\"quantity\":2}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/order-items/{{orderItemId}}" }
+        },
+        {
+          "name": "Admin - delete order item",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/order-items/{{orderItemId}}" }
+        },
+        { "name": "List deliveries visible to customer", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/deliveries" } },
+        {
+          "name": "Admin - create delivery",
+          "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('deliveryId', pm.response.json().data._id);"], "type": "text/javascript" } }],
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"order\":\"{{orderId}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/deliveries" }
+        },
+        { "name": "Admin - read delivery", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/deliveries/{{deliveryId}}" } },
+        {
+          "name": "Admin - assign delivery staff",
+          "request": { "method": "PUT", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"status\":\"assigned\",\"deliveryStaff\":\"{{deliveryStaffId}}\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/deliveries/{{deliveryId}}" }
+        },
+        {
+          "name": "Admin - remove delivery",
+          "request": { "method": "DELETE", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/deliveries/{{deliveryId}}" }
+        }
+      ]
+    },
+    {
+      "name": "MongoDB order filters, sort, and pagination",
+      "description": "Run with DATABASE_PHASE=mongodb. These requests exercise the combined MongoDB order query endpoint.",
+      "item": [
+        { "name": "Filter by status and paginate", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?status=Pending&page=1&limit=10" } },
+        { "name": "Search case-insensitively", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{customerToken}}" }], "url": "{{baseUrl}}/api/orders?search=ord001" } },
+        { "name": "Filter by customer", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?customer={{customerId}}" } },
+        { "name": "Filter by service type", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?serviceType=Washing" } },
+        { "name": "Filter date range", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?startDate=2026-12-01&endDate=2026-12-24" } },
+        { "name": "Sort pickup time ascending", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?sortBy=pickupTime&order=asc" } },
+        { "name": "Sort amount descending", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?sortBy=totalAmount&order=desc" } },
+        { "name": "Combine status/service/date/pagination filters", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?status=Pending&serviceType=Washing&startDate=2026-12-01&endDate=2026-12-24&sortBy=totalAmount&order=desc&page=1&limit=10" } },
+        { "name": "Invalid page/limit (expect 400)", "request": { "method": "GET", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }], "url": "{{baseUrl}}/api/orders?page=0&limit=1000" } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "name": "lg6-laundry-service",
+  "version": "1.0.0",
+  "description": "Laundry Pickup and Delivery Service REST API",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "seed": "node database/seed.js",
+    "create-admin": "node scripts/createAdmin.js",
+    "create-admin:mongo": "node scripts/createMongoAdmin.js",
+    "create-expired-token": "node scripts/createExpiredToken.js",
+    "test:mongodb": "node --test tests/mongodb-api.test.js",
+    "test": "node --test"
+  },
+  "keywords": [
+    "laundry",
+    "express",
+    "sqlite",
+    "mongodb"
+  ],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "better-sqlite3": "^13.2.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.13.6"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}

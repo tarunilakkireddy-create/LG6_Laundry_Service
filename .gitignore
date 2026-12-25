@@ -1,0 +1,12 @@
+node_modules/
+.env
+.env.*
+!.env.example
+database/*.sqlite
+database/*.sqlite-*
+logs/*.log
+invoices/invoice-*.txt
+uploads/*
+!uploads/.gitkeep
+coverage/
+npm-debug.log*
