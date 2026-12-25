@@ -10,3 +10,6 @@ uploads/*
 !uploads/.gitkeep
 coverage/
 npm-debug.log*
+
+# Local backup files
+*.bak
