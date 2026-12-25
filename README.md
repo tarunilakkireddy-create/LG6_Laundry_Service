@@ -1,4 +1,4 @@
-# LG-6 Laundry Pickup and Delivery Service
+﻿# LG-6 Laundry Pickup and Delivery Service
 
 A modular REST API for booking laundry pickups, selecting garment/service combinations, calculating prices on the server, tracking deliveries, and producing invoices and workload reports. The project keeps the SQLite and MongoDB phases separate; set `DATABASE_PHASE` to choose which backend serves the common API paths.
 
@@ -162,9 +162,9 @@ Customers never select their own `customer_id` when creating an order; the API t
 
 ## Order lifecycle and price calculation
 
-The order status flow is `Pending → Confirmed → Picked Up → Processing → Ready for Delivery → Out for Delivery → Delivered`. Cancellation is allowed only while the order is `Pending`. Delivery progress is restricted to its assigned delivery staff and is synchronized with the order lifecycle.
+The order status flow is `Pending â†’ Confirmed â†’ Picked Up â†’ Processing â†’ Ready for Delivery â†’ Out for Delivery â†’ Delivered`. Cancellation is allowed only while the order is `Pending`. Delivery progress is restricted to its assigned delivery staff and is synchronized with the order lifecycle.
 
-Orders require a pickup slot, pickup address, and one or more distinct garment-price IDs with positive integer quantities. The server reads current prices from the selected database and calculates `quantity × unit price`; client-supplied totals are rejected. SQLite order and item creation is a transaction. MongoDB order and item writes use a transaction and thus require a replica set or Atlas.
+Orders require a pickup slot, pickup address, and one or more distinct garment-price IDs with positive integer quantities. The server reads current prices from the selected database and calculates `quantity Ã— unit price`; client-supplied totals are rejected. SQLite order and item creation is a transaction. MongoDB order and item writes use a transaction and thus require a replica set or Atlas.
 
 ## Invoices
 
@@ -269,7 +269,7 @@ Copy the printed token into the Postman `expiredToken` variable and run the expi
 
 ## Suggested Git workflow and tags
 
-This workspace was not a Git repository during implementation, so no Git commits or tags have been created. Initialize Git only after confirming that this folder is the intended repository and that no separate repository history needs to be preserved.
+Git is initialized in this project. The initial commit is 8da5350 (Initial commit: LG6 Laundry Service SQLite and MongoDB). The annotated tags v1-sqlite and v2-mongodb have been created. Both tags currently point to the initial commit; separate phase commits can be added if the evaluation requires distinct phase history.
 
 Suggested team process:
 
@@ -322,4 +322,4 @@ Do not attribute work to a teammate unless that teammate actually made the commi
 | M10 MongoDB authentication and role protection | Implemented |
 | Automated tests | SQLite and MongoDB tests present; Mongo API tests require a replica-set test URI |
 | Postman collection/environment and README | Included |
-| `v1-sqlite`, `v2-mongodb` Git tags | Not created: workspace has no Git repository; follow the workflow above after Git initialization is confirmed |
+| `v1-sqlite`, `v2-mongodb` Git tags | Created; both currently point to the initial commit |
