@@ -3,7 +3,9 @@ const GarmentPrice = require('../../models/mongo/GarmentPrice');
 
 exports.list = async (req, res, next) => {
     try {
-        const services = await Service.find({ isActive: true }).sort({ serviceName: 1 });
+        const services = await Service.find({
+            isActive: { $ne: false }
+        }).sort({ serviceName: 1 });
         res.status(200).json({
             success: true,
             message: 'Services retrieved successfully',

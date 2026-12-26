@@ -21,8 +21,8 @@ module.exports = async (req, res, next) => {
         const payload = jwt.verify(token, process.env.JWT_SECRET);
         if (process.env.DATABASE_PHASE === 'mongodb') {
             const User = require('../models/mongo/User');
-            const user = await User.findById(payload.sub).select('+password');
-            if (!user || user.role !== payload.role ||
+            const user = await User.findById(payload.sub);
+            if (!user || user.isActive === false || user.role !== payload.role ||
                 user.tokenVersion !== payload.tokenVersion) {
                 return res.status(401).json({
                     success: false,
@@ -38,12 +38,14 @@ module.exports = async (req, res, next) => {
         } else {
             const db = require('../database/sqlite');
             const user = db.prepare(
-                'SELECT id, role FROM users WHERE id = ?'
+                'SELECT id, role, is_active, token_version FROM users WHERE id = ?'
             ).get(Number(payload.sub));
             const revoked = db.prepare(
                 'SELECT jti FROM revoked_tokens WHERE jti = ?'
             ).get(payload.jti);
-            if (!user || !payload.jti || revoked || user.role !== payload.role) {
+            if (!user || user.is_active !== 1 || !payload.jti || revoked ||
+                user.role !== payload.role ||
+                user.token_version !== payload.tokenVersion) {
                 return res.status(401).json({
                     success: false,
                     message: 'Authentication token is invalid or revoked'

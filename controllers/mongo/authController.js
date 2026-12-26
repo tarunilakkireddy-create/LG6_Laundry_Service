@@ -1,6 +1,7 @@
 const jwt = require('jsonwebtoken');
 const { randomUUID } = require('crypto');
 const User = require('../../models/mongo/User');
+const { normalizePhone } = require('../../utils/phone');
 
 function createToken(user) {
     if (!process.env.JWT_SECRET) {
@@ -20,7 +21,9 @@ function publicUser(user) {
         id: user.id,
         name: user.name,
         email: user.email,
+        phone: user.phone || '',
         role: user.role,
+        isActive: user.isActive !== false,
         createdAt: user.createdAt
     };
 }
@@ -28,18 +31,20 @@ function publicUser(user) {
 exports.register = async (req, res, next) => {
     try {
         const { name, email, password } = req.body;
+        const phone = normalizePhone(req.body.phone);
         if (typeof name !== 'string' || !name.trim() ||
             typeof email !== 'string' ||
             !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
-            typeof password !== 'string' || password.length < 8) {
+            !phone || typeof password !== 'string' || password.length < 8) {
             return res.status(400).json({
                 success: false,
-                message: 'Name, valid email, and password of at least 8 characters are required'
+                message: 'Name, valid email, valid phone, and password of at least 8 characters are required'
             });
         }
         const user = await User.create({
             name: name.trim(),
             email: email.trim().toLowerCase(),
+            phone,
             password,
             role: 'customer'
         });
@@ -66,7 +71,8 @@ exports.login = async (req, res, next) => {
         const user = await User.findOne({
             email: email.trim().toLowerCase()
         }).select('+password');
-        if (!user || !(await user.comparePassword(password))) {
+        if (!user || user.isActive === false ||
+            !(await user.comparePassword(password))) {
             return res.status(401).json({
                 success: false,
                 message: 'Invalid email or password'
@@ -95,6 +101,64 @@ exports.profile = async (req, res, next) => {
             success: true,
             message: 'Profile retrieved successfully',
             data: publicUser(user)
+        });
+    } catch (error) {
+        next(error);
+    }
+};
+
+exports.updateProfile = async (req, res, next) => {
+    try {
+        const allowedFields = ['name', 'email', 'phone'];
+        const fields = Object.keys(req.body || {});
+        if (!fields.length || fields.some((field) => !allowedFields.includes(field))) {
+            return res.status(400).json({
+                success: false,
+                message: 'Only name, email, and phone can be updated on your profile'
+            });
+        }
+
+        const user = await User.findById(req.user.id);
+        if (!user) {
+            return res.status(404).json({
+                success: false,
+                message: 'User not found'
+            });
+        }
+        if (Object.prototype.hasOwnProperty.call(req.body, 'name')) {
+            if (typeof req.body.name !== 'string' || !req.body.name.trim()) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Name must be a non-empty string'
+                });
+            }
+            user.name = req.body.name.trim();
+        }
+        if (Object.prototype.hasOwnProperty.call(req.body, 'email')) {
+            if (typeof req.body.email !== 'string' ||
+                !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(req.body.email.trim())) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'A valid email is required'
+                });
+            }
+            user.email = req.body.email.trim().toLowerCase();
+        }
+        if (Object.prototype.hasOwnProperty.call(req.body, 'phone')) {
+            const phone = normalizePhone(req.body.phone);
+            if (!phone) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'A valid phone number is required'
+                });
+            }
+            user.phone = phone;
+        }
+        await user.save();
+        res.status(200).json({
+            success: true,
+            message: 'Profile updated successfully',
+            data: { user: publicUser(user) }
         });
     } catch (error) {
         next(error);

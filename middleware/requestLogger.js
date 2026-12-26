@@ -6,7 +6,7 @@ module.exports = (req, res, next) => {
     res.on('finish', () => {
         void writeLog(
             'access.log',
-            `${req.method} ${req.originalUrl} ${res.statusCode} ${Date.now() - startedAt}ms`
+            `${req.method} ${req.path} ${res.statusCode} ${Date.now() - startedAt}ms`
         );
     });
 

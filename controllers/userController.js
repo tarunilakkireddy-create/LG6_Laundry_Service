@@ -1,8 +1,21 @@
 const bcrypt = require('bcrypt');
 const db = require('../database/sqlite');
+const { normalizePhone } = require('../utils/phone');
 
 const roles = ['admin', 'delivery_staff', 'customer'];
-const publicFields = 'id, name, email, role, created_at';
+const publicFields = 'id, name, email, phone, role, is_active, created_at';
+
+function publicUser(user) {
+    return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        phone: user.phone || '',
+        role: user.role,
+        isActive: user.is_active === 1,
+        created_at: user.created_at
+    };
+}
 
 exports.list = (req, res, next) => {
     try {
@@ -12,7 +25,7 @@ exports.list = (req, res, next) => {
         res.status(200).json({
             success: true,
             message: 'Users retrieved successfully',
-            data: users
+            data: users.map(publicUser)
         });
     } catch (error) {
         next(error);
@@ -33,7 +46,7 @@ exports.get = (req, res, next) => {
         res.status(200).json({
             success: true,
             message: 'User retrieved successfully',
-            data: user
+            data: publicUser(user)
         });
     } catch (error) {
         next(error);
@@ -42,30 +55,41 @@ exports.get = (req, res, next) => {
 
 exports.create = async (req, res, next) => {
     try {
-        const { name, email, password, role = 'customer' } = req.body;
+        const {
+            name, email, password, role = 'customer',
+            isActive = true
+        } = req.body;
+        const storedRole = role === 'delivery' ? 'delivery_staff' : role;
+        const phone = normalizePhone(req.body.phone);
         if (typeof name !== 'string' || !name.trim() ||
             typeof email !== 'string' ||
-            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+            !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ||
             typeof password !== 'string' || password.length < 8 ||
-            !roles.includes(role)) {
+            !roles.includes(storedRole) ||
+            (storedRole !== 'admin' && !phone) ||
+            (req.body.phone !== undefined && !phone) ||
+            typeof isActive !== 'boolean') {
             return res.status(400).json({
                 success: false,
-                message: 'Valid name, email, password (at least 8 characters), and role are required'
+                message: 'Valid name, email, password, role, phone, and active status are required'
             });
         }
 
         const hash = await bcrypt.hash(password, 12);
         const result = db.prepare(`
-            INSERT INTO users (name, email, password, role)
-            VALUES (?, ?, ?, ?)
-        `).run(name.trim(), email.trim().toLowerCase(), hash, role);
+            INSERT INTO users (name, email, phone, password, role, is_active)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `).run(
+            name.trim(), email.trim().toLowerCase(), phone || '', hash,
+            storedRole, isActive ? 1 : 0
+        );
         const user = db.prepare(
             `SELECT ${publicFields} FROM users WHERE id = ?`
         ).get(result.lastInsertRowid);
         res.status(201).json({
             success: true,
             message: 'User created successfully',
-            data: user
+            data: publicUser(user)
         });
     } catch (error) {
         if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {
@@ -90,15 +114,26 @@ exports.update = async (req, res, next) => {
             });
         }
 
-        const { name, email, role, password } = req.body;
+        const { name, email, role, password, isActive } = req.body;
         const nextName = name === undefined ? existing.name : name;
         const nextEmail = email === undefined
             ? existing.email
             : typeof email === 'string' ? email.trim().toLowerCase() : '';
-        const nextRole = role === undefined ? existing.role : role;
+        const nextRole = role === undefined
+            ? existing.role
+            : role === 'delivery' ? 'delivery_staff' : role;
+        const nextPhone = req.body.phone === undefined
+            ? existing.phone || ''
+            : normalizePhone(req.body.phone);
+        const nextActive = isActive === undefined
+            ? existing.is_active === 1
+            : isActive;
         if (typeof nextName !== 'string' || !nextName.trim() ||
             !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(nextEmail) ||
             !roles.includes(nextRole) ||
+            (req.body.phone !== undefined && !nextPhone) ||
+            (nextRole !== 'admin' && nextRole !== existing.role && !nextPhone) ||
+            (isActive !== undefined && typeof isActive !== 'boolean') ||
             (password !== undefined &&
                 (typeof password !== 'string' || password.length < 8))) {
             return res.status(400).json({
@@ -110,18 +145,27 @@ exports.update = async (req, res, next) => {
         const passwordHash = password === undefined
             ? existing.password
             : await bcrypt.hash(password, 12);
+        const shouldRevokeTokens = nextRole !== existing.role ||
+            nextActive !== (existing.is_active === 1) ||
+            password !== undefined;
+        const tokenVersion = existing.token_version +
+            (shouldRevokeTokens ? 1 : 0);
         db.prepare(`
             UPDATE users
-            SET name = ?, email = ?, role = ?, password = ?
+            SET name = ?, email = ?, phone = ?, role = ?, password = ?,
+                is_active = ?, token_version = ?
             WHERE id = ?
-        `).run(nextName.trim(), nextEmail, nextRole, passwordHash, req.params.id);
+        `).run(
+            nextName.trim(), nextEmail, nextPhone || '', nextRole, passwordHash,
+            nextActive ? 1 : 0, tokenVersion, req.params.id
+        );
         const updated = db.prepare(
             `SELECT ${publicFields} FROM users WHERE id = ?`
         ).get(req.params.id);
         res.status(200).json({
             success: true,
             message: 'User updated successfully',
-            data: updated
+            data: publicUser(updated)
         });
     } catch (error) {
         if (error.code === 'SQLITE_CONSTRAINT_UNIQUE') {

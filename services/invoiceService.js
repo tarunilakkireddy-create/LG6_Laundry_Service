@@ -1,39 +1,5 @@
-const fs = require('fs/promises');
-const path = require('path');
 const orderController = require('../controllers/orderController');
-
-const invoiceDirectory = path.join(__dirname, '..', 'invoices');
-
-function formatCurrency(value) {
-    return `INR ${Number(value).toFixed(2)}`;
-}
-
-function createInvoiceText(order) {
-    const itemRows = order.items.map((item) =>
-        `${item.garment_name} | ${item.service_name} | ${item.quantity} | ` +
-        `${formatCurrency(item.unit_price)} | ${formatCurrency(item.item_total)}`
-    );
-    const subtotal = order.items.reduce(
-        (sum, item) => sum + Number(item.item_total), 0
-    );
-
-    return [
-        `Invoice: INV-${order.order_number}`,
-        `Order ID: ${order.id}`,
-        `Order Number: ${order.order_number}`,
-        `Order Date: ${order.created_at}`,
-        `Customer: ${order.customer_name} (${order.customer_email})`,
-        `Pickup Address: ${order.pickup_address}`,
-        `Pickup Slot: ${order.slot_date} ${order.start_time}-${order.end_time}`,
-        '',
-        'Garment | Service | Quantity | Unit Price | Item Total',
-        ...itemRows,
-        '',
-        `Subtotal: ${formatCurrency(subtotal)}`,
-        `Total: ${formatCurrency(order.total_amount)}`,
-        ''
-    ].join('\n');
-}
+const { createInvoiceFile } = require('./pdfInvoiceFileService');
 
 async function generateInvoice(orderId) {
     const order = orderController.getOrderDetailsForInvoice(orderId);
@@ -43,11 +9,30 @@ async function generateInvoice(orderId) {
         throw error;
     }
 
-    await fs.mkdir(invoiceDirectory, { recursive: true });
-    const filePath = path.join(invoiceDirectory, `invoice-${order.id}.txt`);
-    const invoice = createInvoiceText(order);
-    await fs.writeFile(filePath, invoice, 'utf8');
-    return { filePath, invoice, fileName: `invoice-${order.id}.txt` };
+    return createInvoiceFile({
+        id: order.id,
+        orderNumber: order.order_number,
+        createdAt: order.created_at,
+        status: order.status,
+        totalAmount: order.total_amount,
+        customer: {
+            name: order.customer_name,
+            email: order.customer_email
+        },
+        pickupAddress: order.pickup_address,
+        pickupSlot: {
+            slotDate: order.slot_date,
+            startTime: order.start_time,
+            endTime: order.end_time
+        },
+        items: order.items.map((item) => ({
+            garmentName: item.garment_name,
+            serviceName: item.service_name,
+            quantity: item.quantity,
+            unitPrice: item.unit_price,
+            itemTotal: item.item_total
+        }))
+    });
 }
 
 module.exports = { generateInvoice };

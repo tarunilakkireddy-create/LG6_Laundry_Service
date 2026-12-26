@@ -5,7 +5,7 @@ const validateId = require('../middleware/validateId');
 const controller = require('../controllers/deliveryController');
 
 const router = express.Router();
-router.use(authenticateToken, authorizeRoles('admin', 'delivery_staff', 'customer'));
+router.use(authenticateToken, authorizeRoles('admin', 'delivery_staff'));
 router.get('/', controller.list);
 router.get('/:id', validateId, controller.get);
 router.post('/', authorizeRoles('admin'), controller.create);

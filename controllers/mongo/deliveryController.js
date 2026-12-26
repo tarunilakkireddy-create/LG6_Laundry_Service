@@ -13,8 +13,15 @@ const progress = {
 };
 
 function populated(query) {
-    return query.populate('order', 'orderNumber status customer')
-        .populate('deliveryStaff', 'name email');
+    return query.populate({
+        path: 'order',
+        select: 'orderNumber status customer pickupAddress pickupSlot pickupTime',
+        populate: [
+            { path: 'customer', select: 'name email phone' },
+            { path: 'pickupSlot', select: 'slotDate startTime endTime' }
+        ]
+    })
+        .populate('deliveryStaff', 'name email phone');
 }
 
 exports.list = async (req, res, next) => {
@@ -54,7 +61,7 @@ exports.get = async (req, res, next) => {
                     message: 'Delivery not found'
                 });
             }
-        } else if (req.user.role === 'delivery_staff' &&
+        } else if (req.user.role === 'delivery' &&
             String(delivery.deliveryStaff) !== req.user.id) {
             return res.status(404).json({
                 success: false,
@@ -88,7 +95,11 @@ exports.create = async (req, res, next) => {
             });
         }
         if (deliveryStaff &&
-            !await User.exists({ _id: deliveryStaff, role: 'delivery_staff' })) {
+            !await User.exists({
+                _id: deliveryStaff,
+                role: 'delivery',
+                isActive: { $ne: false }
+            })) {
             return res.status(400).json({
                 success: false,
                 message: 'deliveryStaff must identify a delivery staff user'
@@ -121,7 +132,7 @@ exports.update = async (req, res, next) => {
                 error.status = 404;
                 throw error;
             }
-            const staffUpdating = req.user.role === 'delivery_staff';
+            const staffUpdating = req.user.role === 'delivery';
             if (staffUpdating &&
                 String(delivery.deliveryStaff) !== String(req.user.id)) {
                 const error = new Error('Delivery not found');
@@ -152,7 +163,8 @@ exports.update = async (req, res, next) => {
             if (assignedStaff &&
                 !await User.exists({
                     _id: assignedStaff,
-                    role: 'delivery_staff'
+                    role: 'delivery',
+                    isActive: { $ne: false }
                 }).session(session)) {
                 const error = new Error(
                     'deliveryStaff must identify a delivery staff user'

@@ -6,6 +6,7 @@ const User = require('../../models/mongo/User');
 const PickupSlot = require('../../models/mongo/PickupSlot');
 const GarmentPrice = require('../../models/mongo/GarmentPrice');
 const Delivery = require('../../models/mongo/Delivery');
+const { pickupStartsAt } = require('../../utils/pickupTime');
 
 const transitions = {
     Pending: ['Confirmed', 'Cancelled'],
@@ -31,9 +32,15 @@ function validDate(value) {
         date.toISOString().slice(0, 10) === value;
 }
 
+function createHttpError(status, message) {
+    const error = new Error(message);
+    error.status = status;
+    return error;
+}
+
 function populateOrder(query) {
     return query
-        .populate('customer', 'name email')
+        .populate('customer', 'name email phone')
         .populate('pickupSlot')
         .populate({
             path: 'items',
@@ -98,7 +105,7 @@ exports.list = async (req, res, next) => {
         const filter = {};
         if (req.user.role === 'customer') {
             filter.customer = req.user.id;
-        } else if (req.user.role === 'delivery_staff') {
+        } else if (req.user.role === 'delivery') {
             const assignments = await Delivery.find({
                 deliveryStaff: req.user.id
             }).select('order');
@@ -266,32 +273,47 @@ exports.create = async (req, res, next) => {
             const customer = await User.findById(customerId).session(session);
             const slot = await PickupSlot.findById(pickupSlotId).session(session);
             if (!customer || customer.role !== 'customer') {
-                const error = new Error('Customer not found');
-                error.status = 404;
-                throw error;
+                throw createHttpError(404, 'Customer not found');
             }
             if (!slot) {
-                const error = new Error('Pickup slot not found');
-                error.status = 404;
-                throw error;
+                throw createHttpError(404, 'Pickup slot not found');
             }
+            const pickupTime = pickupStartsAt(slot.slotDate, slot.startTime);
+            if (slot.isActive === false || !pickupTime || pickupTime <= new Date()) {
+                throw createHttpError(409, 'This pickup window is no longer available');
+            }
+            await PickupSlot.updateOne(
+                { _id: slot._id },
+                { $inc: { bookingVersion: 1 } },
+                { session }
+            );
             const bookingCount = await Order.countDocuments({
                 pickupSlot: slot.id,
                 status: { $ne: 'Cancelled' }
             }).session(session);
             if (bookingCount >= slot.capacity) {
-                const error = new Error('Pickup slot is full');
-                error.status = 409;
-                throw error;
+                throw createHttpError(409, 'This pickup window is full. Choose another time.');
+            }
+            if (await Order.exists({
+                customer: customer.id,
+                pickupSlot: slot.id,
+                status: { $ne: 'Cancelled' }
+            }).session(session)) {
+                throw createHttpError(
+                    409,
+                    'You already have an active booking for this pickup window.'
+                );
             }
             const prices = await GarmentPrice.find({
                 _id: { $in: items.map((item) => item.garmentPrice) }
             }).populate('service').session(session);
             if (prices.length !== items.length ||
-                prices.some((price) => !price.service || !price.service.isActive)) {
-                const error = new Error('One or more garment prices are missing or inactive');
-                error.status = 400;
-                throw error;
+                prices.some((price) => price.isActive === false ||
+                    !price.service || price.service.isActive === false)) {
+                throw createHttpError(
+                    400,
+                    'One or more garment prices are missing or inactive'
+                );
             }
             const priceById = new Map(
                 prices.map((price) => [String(price.id), price])
@@ -299,9 +321,6 @@ exports.create = async (req, res, next) => {
             const totalAmount = Math.round(items.reduce((sum, item) =>
                 sum + priceById.get(String(item.garmentPrice)).price * item.quantity, 0
             ) * 100) / 100;
-            const pickupTime = new Date(
-                `${slot.slotDate.toISOString().slice(0, 10)}T${slot.startTime}:00.000Z`
-            );
             const orderDoc = new Order({
                 orderNumber: `ORD-${Date.now()}-${randomUUID().slice(0, 8)}`,
                 customer: customer.id,
@@ -318,7 +337,7 @@ exports.create = async (req, res, next) => {
                 quantity: item.quantity,
                 unitPrice: priceById.get(String(item.garmentPrice)).price
             }));
-            await OrderItem.create(itemDocs, { session });
+            await OrderItem.create(itemDocs, { session, ordered: true });
             orderDoc.items = itemDocs.map((item) => item.id);
             await orderDoc.save({ session });
             createdId = orderDoc.id;
@@ -336,65 +355,87 @@ exports.create = async (req, res, next) => {
 };
 
 exports.update = async (req, res, next) => {
+    const session = await mongoose.startSession();
     try {
-        const order = await Order.findById(req.params.id);
-        if (!order) {
-            return res.status(404).json({
-                success: false,
-                message: 'Order not found'
-            });
-        }
-        if (Object.prototype.hasOwnProperty.call(req.body, 'totalAmount') ||
-            Object.prototype.hasOwnProperty.call(req.body, 'customer')) {
-            return res.status(400).json({
-                success: false,
-                message: 'Order total and customer ownership cannot be changed directly'
-            });
-        }
-        if (req.body.status &&
-            !transitions[order.status].includes(req.body.status)) {
-            return res.status(400).json({
-                success: false,
-                message: `Invalid status transition from ${order.status}`
-            });
-        }
-        if (req.body.pickupSlot) {
-            const slot = await PickupSlot.findById(req.body.pickupSlot);
-            if (!slot) {
-                return res.status(404).json({
-                    success: false,
-                    message: 'Pickup slot not found'
-                });
+        let orderId;
+        await session.withTransaction(async () => {
+            const order = await Order.findById(req.params.id).session(session);
+            if (!order) throw createHttpError(404, 'Order not found');
+            if (Object.prototype.hasOwnProperty.call(req.body, 'totalAmount') ||
+                Object.prototype.hasOwnProperty.call(req.body, 'customer')) {
+                throw createHttpError(
+                    400,
+                    'Order total and customer ownership cannot be changed directly'
+                );
             }
-            if (String(slot.id) !== String(order.pickupSlot)) {
+            if (req.body.status &&
+                !transitions[order.status].includes(req.body.status)) {
+                throw createHttpError(
+                    400,
+                    `Invalid status transition from ${order.status}`
+                );
+            }
+            if (req.body.pickupSlot &&
+                String(req.body.pickupSlot) !== String(order.pickupSlot)) {
+                const slot = await PickupSlot.findById(req.body.pickupSlot)
+                    .session(session);
+                if (!slot) {
+                    throw createHttpError(404, 'Pickup slot not found');
+                }
+                const pickupTime = pickupStartsAt(slot.slotDate, slot.startTime);
+                if (slot.isActive === false || !pickupTime ||
+                    pickupTime <= new Date()) {
+                    throw createHttpError(
+                        409,
+                        'This pickup window is no longer available'
+                    );
+                }
+                await PickupSlot.updateOne(
+                    { _id: slot._id },
+                    { $inc: { bookingVersion: 1 } },
+                    { session }
+                );
                 const activeBookings = await Order.countDocuments({
                     pickupSlot: slot.id,
-                    status: { $ne: 'Cancelled' }
-                });
+                    status: { $ne: 'Cancelled' },
+                    _id: { $ne: order.id }
+                }).session(session);
                 if (activeBookings >= slot.capacity) {
-                    return res.status(409).json({
-                        success: false,
-                        message: 'Pickup slot is full'
-                    });
+                    throw createHttpError(
+                        409,
+                        'This pickup window is full. Choose another time.'
+                    );
                 }
+                if (await Order.exists({
+                    customer: order.customer,
+                    pickupSlot: slot.id,
+                    status: { $ne: 'Cancelled' },
+                    _id: { $ne: order.id }
+                }).session(session)) {
+                    throw createHttpError(
+                        409,
+                        'This customer already has an active booking for that pickup window'
+                    );
+                }
+                order.pickupSlot = slot.id;
+                order.pickupTime = pickupTime;
             }
-            order.pickupSlot = slot.id;
-            order.pickupTime = new Date(
-                `${slot.slotDate.toISOString().slice(0, 10)}T${slot.startTime}:00.000Z`
-            );
-        }
-        if (req.body.pickupAddress !== undefined) {
-            order.pickupAddress = req.body.pickupAddress;
-        }
-        if (req.body.status !== undefined) order.status = req.body.status;
-        await order.save();
+            if (req.body.pickupAddress !== undefined) {
+                order.pickupAddress = req.body.pickupAddress;
+            }
+            if (req.body.status !== undefined) order.status = req.body.status;
+            await order.save({ session });
+            orderId = order.id;
+        });
         res.status(200).json({
             success: true,
             message: 'Order updated successfully',
-            data: await populateOrder(Order.findById(order.id))
+            data: await populateOrder(Order.findById(orderId))
         });
     } catch (error) {
         next(error);
+    } finally {
+        await session.endSession();
     }
 };
 

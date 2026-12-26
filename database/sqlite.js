@@ -67,9 +67,12 @@ db.exec(`
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         email TEXT NOT NULL UNIQUE,
+        phone TEXT NOT NULL DEFAULT '',
         password TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'customer'
             CHECK(role IN ('admin', 'delivery_staff', 'customer')),
+        is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1)),
+        token_version INTEGER NOT NULL DEFAULT 0 CHECK(token_version >= 0),
         created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -149,6 +152,25 @@ db.exec(`
     CREATE INDEX IF NOT EXISTS idx_order_items_order ON order_items(order_id);
     CREATE INDEX IF NOT EXISTS idx_deliveries_staff ON deliveries(delivery_staff_id);
 `);
+
+const userColumns = new Set(
+    db.pragma('table_info(users)').map((column) => column.name)
+);
+if (!userColumns.has('phone')) {
+    db.exec("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
+}
+if (!userColumns.has('is_active')) {
+    db.exec(`
+        ALTER TABLE users
+        ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
+    `);
+}
+if (!userColumns.has('token_version')) {
+    db.exec(`
+        ALTER TABLE users
+        ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0 CHECK(token_version >= 0)
+    `);
+}
 
 if (process.env.NODE_ENV !== 'test') {
     console.log('SQLite database connected successfully!');

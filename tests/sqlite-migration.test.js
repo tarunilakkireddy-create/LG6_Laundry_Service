@@ -94,7 +94,7 @@ test('legacy SQLite orders migrate status values without losing related records'
     try {
         const output = execFileSync(process.execPath, [
             '-e',
-            `const db=require('./database/sqlite'); console.log(JSON.stringify({orders:db.prepare('SELECT id,status,total_amount FROM orders').all(),items:db.prepare('SELECT COUNT(*) AS n FROM order_items').get().n,deliveries:db.prepare('SELECT COUNT(*) AS n FROM deliveries').get().n,foreignKeys:db.pragma('foreign_key_check')})); db.close();`
+            `const db=require('./database/sqlite'); console.log(JSON.stringify({orders:db.prepare('SELECT id,status,total_amount FROM orders').all(),user:db.prepare('SELECT phone,is_active,token_version FROM users WHERE id=1').get(),items:db.prepare('SELECT COUNT(*) AS n FROM order_items').get().n,deliveries:db.prepare('SELECT COUNT(*) AS n FROM deliveries').get().n,foreignKeys:db.pragma('foreign_key_check')})); db.close();`
         ], {
             cwd: path.join(__dirname, '..'),
             env: {
@@ -110,6 +110,11 @@ test('legacy SQLite orders migrate status values without losing related records'
             status: 'Pending',
             total_amount: 40
         }]);
+        assert.deepEqual(result.user, {
+            phone: '',
+            is_active: 1,
+            token_version: 0
+        });
         assert.equal(result.items, 1);
         assert.equal(result.deliveries, 1);
         assert.deepEqual(result.foreignKeys, []);

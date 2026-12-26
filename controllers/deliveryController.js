@@ -30,9 +30,14 @@ exports.list = (req, res, next) => {
     try {
         const deliveries = db.prepare(`
             SELECT d.*, o.order_number, o.customer_id, o.status AS order_status,
-                   u.name AS delivery_staff_name
+                   o.pickup_address, c.name AS customer_name,
+                   c.phone AS customer_phone,
+                   s.slot_date, s.start_time, s.end_time,
+                   u.name AS delivery_staff_name, u.phone AS delivery_staff_phone
             FROM deliveries d
             JOIN orders o ON o.id = d.order_id
+            JOIN users c ON c.id = o.customer_id
+            JOIN pickup_slots s ON s.id = o.pickup_slot_id
             LEFT JOIN users u ON u.id = d.delivery_staff_id
             WHERE (
                 ? = 'admin'
@@ -61,9 +66,14 @@ exports.get = (req, res, next) => {
         }
         const delivery = db.prepare(`
             SELECT d.*, o.order_number, o.customer_id, o.status AS order_status,
-                   u.name AS delivery_staff_name
+                   o.pickup_address, c.name AS customer_name,
+                   c.phone AS customer_phone,
+                   s.slot_date, s.start_time, s.end_time,
+                   u.name AS delivery_staff_name, u.phone AS delivery_staff_phone
             FROM deliveries d
             JOIN orders o ON o.id = d.order_id
+            JOIN users c ON c.id = o.customer_id
+            JOIN pickup_slots s ON s.id = o.pickup_slot_id
             LEFT JOIN users u ON u.id = d.delivery_staff_id
             WHERE d.id = ?
         `).get(req.params.id);
@@ -98,12 +108,12 @@ exports.create = (req, res, next) => {
         }
         if (staffId !== null) {
             const staff = db.prepare(
-                "SELECT id FROM users WHERE id = ? AND role = 'delivery_staff'"
+                "SELECT id FROM users WHERE id = ? AND role = 'delivery_staff' AND is_active = 1"
             ).get(staffId);
             if (!staff) {
                 return res.status(400).json({
                     success: false,
-                    message: 'delivery_staff_id must identify a delivery staff user'
+                    message: 'delivery_staff_id must identify an active delivery staff user'
                 });
             }
         }
@@ -174,20 +184,20 @@ exports.update = (req, res, next) => {
                 message: 'delivery_staff_id must be a positive integer or null'
             });
         }
+        if (status === 'assigned' && staffId === null) {
+            return res.status(400).json({
+                success: false,
+                message: 'A delivery staff member must be assigned before setting assigned status'
+            });
+        }
         if (staffId !== null) {
             const staff = db.prepare(
-                "SELECT id FROM users WHERE id = ? AND role = 'delivery_staff'"
+                "SELECT id FROM users WHERE id = ? AND role = 'delivery_staff' AND is_active = 1"
             ).get(staffId);
             if (!staff) {
                 return res.status(400).json({
                     success: false,
-                    message: 'delivery_staff_id must identify a delivery staff user'
-                });
-            }
-            if (status === 'assigned' && staffId === null) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'A delivery staff member must be assigned before setting assigned status'
+                    message: 'delivery_staff_id must identify an active delivery staff user'
                 });
             }
 

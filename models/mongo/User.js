@@ -11,13 +11,15 @@ const userSchema = new mongoose.Schema({
         trim: true,
         match: /^[^\s@]+@[^\s@]+\.[^\s@]+$/
     },
+    phone: { type: String, trim: true, default: '' },
     password: { type: String, required: true, minlength: 8, select: false },
     role: {
         type: String,
-        enum: ['admin', 'delivery_staff', 'customer'],
+        enum: ['admin', 'delivery', 'customer'],
         default: 'customer',
         required: true
     },
+    isActive: { type: Boolean, default: true, required: true },
     tokenVersion: { type: Number, default: 0, min: 0 }
 }, { timestamps: true });
 

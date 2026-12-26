@@ -6,31 +6,40 @@ async function seed() {
     await mongoose.connect(process.env.MONGODB_URI);
 
     const prices = [
-        ['Shirt', 'Washing', 20],
-        ['Pant', 'Washing', 25],
-        ['Saree', 'Washing', 60],
-        ['Shirt', 'Dry Cleaning', 80],
-        ['Suit', 'Dry Cleaning', 250],
-        ['Shirt', 'Ironing', 10],
-        ['Pant', 'Ironing', 15],
-        ['Shirt', 'Wash and Iron', 30],
-        ['Pant', 'Wash and Iron', 40],
-        ['Saree', 'Premium Laundry', 100],
-        ['Towel', 'Washing', 35]
+            ['Clothing', 'Shirt', 'Washing', 20],
+            ['Clothing', 'Pant', 'Washing', 25],
+            ['Traditional Wear', 'Saree', 'Washing', 60],
+            ['Clothing', 'Shirt', 'Dry Cleaning', 80],
+            ['Clothing', 'Suit', 'Dry Cleaning', 250],
+            ['Clothing', 'Shirt', 'Ironing', 10],
+            ['Clothing', 'Pant', 'Ironing', 15],
+            ['Clothing', 'Shirt', 'Wash and Iron', 30],
+            ['Clothing', 'Pant', 'Wash and Iron', 40],
+            ['Traditional Wear', 'Saree', 'Premium Laundry', 100],
+            ['Household Linen', 'Towel', 'Washing', 35]
     ];
 
-    for (const [garmentName, serviceName, price] of prices) {
+        for (const [category, garmentName, serviceName, price] of prices) {
         const service = await Service.findOne({ serviceName });
 
         if (!service) {
             throw new Error(`Service not found: ${serviceName}`);
         }
 
-        await GarmentPrice.updateOne(
-            { garmentName, service: service._id },
-            { $setOnInsert: { garmentName, service: service._id, price } },
-            { upsert: true }
-        );
+            const filter = { garmentName, service: service._id };
+            await GarmentPrice.updateOne(filter, {
+                $setOnInsert: {
+                    category, garmentName, service: service._id, price, isActive: true
+                }
+            }, { upsert: true });
+            await GarmentPrice.updateOne(
+                { ...filter, category: { $exists: false } },
+                { $set: { category } }
+            );
+            await GarmentPrice.updateOne(
+                { ...filter, isActive: { $exists: false } },
+                { $set: { isActive: true } }
+            );
     }
 
     console.log('11 garment prices are available in MongoDB.');

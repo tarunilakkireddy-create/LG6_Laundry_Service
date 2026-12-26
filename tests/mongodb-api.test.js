@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -8,7 +9,11 @@ const mongoUri = process.env.MONGODB_TEST_URI;
 test('MongoDB CRUD, ownership, populated references, and order queries', {
     skip: mongoUri ? false : 'Set MONGODB_TEST_URI to run MongoDB integration tests'
 }, async () => {
-    const databaseName = new URL(mongoUri).pathname.slice(1).split('?')[0];
+    const authorityStart = mongoUri.indexOf('://') + 3;
+    const pathStart = mongoUri.indexOf('/', authorityStart);
+    const databaseName = pathStart < 0
+        ? ''
+        : mongoUri.slice(pathStart + 1).split(/[/?#]/)[0];
     assert.match(databaseName, /^lg6_laundry_test_[a-z0-9_-]+$/i,
         'MongoDB integration tests require a dedicated lg6_laundry_test_* database');
 
@@ -16,6 +21,12 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
     process.env.MONGODB_URI = mongoUri;
     process.env.JWT_SECRET = 'mongodb-integration-test-secret';
     process.env.NODE_ENV = 'test';
+    const previousInvoiceDirectory = process.env.INVOICE_DIRECTORY;
+    const invoiceDirectory = path.join(
+        os.tmpdir(),
+        `lg6-mongodb-invoice-test-${process.pid}-${Date.now()}`
+    );
+    process.env.INVOICE_DIRECTORY = invoiceDirectory;
 
     const mongoose = require('mongoose');
     const app = require('../server');
@@ -26,18 +37,32 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
     const Delivery = require('../models/mongo/Delivery');
 
     let server;
-    const invoiceFiles = [];
     try {
         await connectMongo();
         await mongoose.connection.dropDatabase();
         await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
 
-        const admin = await User.create({
-            name: 'Test Admin',
-            email: 'admin@example.test',
-            password: 'AdminPassword123!',
-            role: 'admin'
-        });
+        process.env.ADMIN_NAME = 'Test Admin';
+        process.env.ADMIN_EMAIL = 'admin@example.test';
+        process.env.ADMIN_PASSWORD = 'AdminPassword123!';
+        const { seedAdmin } = require('../scripts/seedAdmin');
+        await seedAdmin();
+        const seededAdmin = await User.findOne({ email: process.env.ADMIN_EMAIL });
+        const initialTokenVersion = seededAdmin.tokenVersion;
+        await seedAdmin();
+        const unchangedAdmin = await User.findOne({ email: process.env.ADMIN_EMAIL });
+        assert.equal(unchangedAdmin.tokenVersion, initialTokenVersion);
+        process.env.ADMIN_PASSWORD = 'UpdatedAdminPassword123!';
+        await seedAdmin();
+        const admin = await User.findOne({ email: process.env.ADMIN_EMAIL })
+            .select('+password');
+        assert.equal(await User.countDocuments({ role: 'admin' }), 1);
+        assert.equal(admin.role, 'admin');
+        assert.equal(admin.isActive, true);
+        assert.notEqual(admin.password, process.env.ADMIN_PASSWORD);
+        assert.equal(admin.tokenVersion, initialTokenVersion + 1);
+        assert.equal(await admin.comparePassword(process.env.ADMIN_PASSWORD), true);
+
         server = app.listen(0);
         await new Promise((resolve) => server.once('listening', resolve));
         const baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -68,30 +93,110 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
 
         const adminLogin = await send('/api/auth/login', {
             method: 'POST',
-            body: { email: admin.email, password: 'AdminPassword123!' }
+            body: { email: admin.email, password: process.env.ADMIN_PASSWORD }
         });
         assert.equal(adminLogin.response.status, 200);
+        assert.equal(adminLogin.data.data.user.role, 'admin');
         const adminToken = adminLogin.data.data.token;
+        assert.equal((await send('/api/admin/staff')).response.status, 401);
 
         const customerRegistration = await send('/api/auth/register', {
             method: 'POST',
             body: {
                 name: 'Query Customer',
                 email: 'customer@example.test',
+                phone: '+919876543210',
                 password: 'CustomerPassword123!',
                 role: 'admin'
             }
         });
         assert.equal(customerRegistration.response.status, 201);
-        const customerToken = customerRegistration.data.data.token;
         const customerId = customerRegistration.data.data.user.id;
         assert.equal(customerRegistration.data.data.user.role, 'customer');
+        assert.equal(customerRegistration.data.data.user.phone, '+919876543210');
+        const customerLogin = await send('/api/auth/login', {
+            method: 'POST',
+            body: { email: 'customer@example.test', password: 'CustomerPassword123!' }
+        });
+        assert.equal(customerLogin.response.status, 200);
+        assert.equal(customerLogin.data.data.user.role, 'customer');
+        const customerToken = customerLogin.data.data.token;
+        assert.equal((await send('/api/deliveries', {
+            token: customerToken
+        })).response.status, 403);
+        assert.equal((await send('/api/deliveries/507f1f77bcf86cd799439011', {
+            token: customerToken
+        })).response.status, 403);
+
+        const emptyStaffList = await send('/api/admin/staff', { token: adminToken });
+        assert.equal(emptyStaffList.response.status, 200);
+        assert.deepEqual(emptyStaffList.data.data, []);
+        const invalidStaff = await send('/api/admin/staff', {
+            method: 'POST', token: adminToken, body: { name: 'Incomplete' }
+        });
+        assert.equal(invalidStaff.response.status, 400);
+        const unauthorizedStaffList = await send('/api/admin/staff', {
+            token: customerToken
+        });
+        assert.equal(unauthorizedStaffList.response.status, 403);
+        const unauthorizedStaffCreate = await send('/api/admin/staff', {
+            method: 'POST',
+            token: customerToken,
+            body: {
+                name: 'Forbidden Staff',
+                email: 'forbidden-staff@example.test',
+                phone: '+919876543216',
+                password: 'ForbiddenPassword123!'
+            }
+        });
+        assert.equal(unauthorizedStaffCreate.response.status, 403);
+        const staffCreate = await send('/api/admin/staff', {
+            method: 'POST',
+            token: adminToken,
+            body: {
+                name: 'Delivery Staff',
+                email: 'staff@example.test',
+                phone: '+919876543212',
+                password: 'StaffPassword123!',
+                role: 'admin'
+            }
+        });
+        assert.equal(staffCreate.response.status, 201);
+        const staff = staffCreate.data.data;
+        assert.equal(staff.role, 'delivery');
+        assert.equal(staff.isActive, true);
+        assert.equal('password' in staff, false);
+        assert.equal((await send('/api/admin/staff', {
+            method: 'POST',
+            token: adminToken,
+            body: {
+                name: 'Duplicate Staff',
+                email: 'staff@example.test',
+                phone: '+919876543217',
+                password: 'AnotherPassword123!'
+            }
+        })).response.status, 409);
+        const listedStaff = await send('/api/admin/staff', { token: adminToken });
+        assert.equal(listedStaff.response.status, 200);
+        assert.equal(listedStaff.data.data.length, 1);
+        assert.equal(String(listedStaff.data.data[0]._id), String(staff._id));
+        const staffLogin = await send('/api/auth/login', {
+            method: 'POST',
+            body: { email: staff.email, password: 'StaffPassword123!' }
+        });
+        assert.equal(staffLogin.response.status, 200);
+        assert.equal(staffLogin.data.data.user.role, 'delivery');
+        const staffToken = staffLogin.data.data.token;
+        assert.equal((await send('/api/admin/staff', {
+            token: staffToken
+        })).response.status, 403);
 
         const duplicateRegistration = await send('/api/auth/register', {
             method: 'POST',
             body: {
                 name: 'Duplicate',
                 email: 'CUSTOMER@example.test',
+                phone: '+919876543210',
                 password: 'CustomerPassword123!'
             }
         });
@@ -122,10 +227,17 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
 
         const priceCreate = await send('/api/garment-prices', {
             method: 'POST', token: adminToken,
-            body: { garmentName: 'Shirt', service: serviceId, price: 20 }
+            body: {
+                category: 'Clothing',
+                garmentName: 'Shirt',
+                service: serviceId,
+                price: 20
+            }
         });
         assert.equal(priceCreate.response.status, 201);
         const priceId = priceCreate.data.data._id;
+        assert.equal(priceCreate.data.data.category, 'Clothing');
+        assert.equal(priceCreate.data.data.isActive, true);
         assert.equal(priceCreate.data.data.service.serviceName, 'Washing');
         const priceUpdate = await send(`/api/garment-prices/${priceId}`, {
             method: 'PUT', token: adminToken,
@@ -136,12 +248,38 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
         await send(`/api/garment-prices/${priceId}`, {
             method: 'PUT', token: adminToken, body: { price: 20 }
         });
-        assert.equal((await send('/api/garment-prices/details')).response.status, 200);
+        assert.equal((await send('/api/garment-prices/manage', {
+            token: customerToken
+        })).response.status, 403);
+        assert.equal((await send('/api/garment-prices/manage', {
+            token: adminToken
+        })).response.status, 200);
+        const deactivatedPrice = await send(`/api/garment-prices/${priceId}`, {
+            method: 'PUT', token: adminToken, body: { isActive: false }
+        });
+        assert.equal(deactivatedPrice.response.status, 200);
+        assert.equal((await send('/api/garment-prices/details')).data.data.length, 0);
+        const reactivatedPrice = await send(`/api/garment-prices/${priceId}`, {
+            method: 'PUT', token: adminToken, body: { isActive: true }
+        });
+        assert.equal(reactivatedPrice.response.status, 200);
+        assert.equal((await send('/api/garment-prices/details')).data.data.length, 1);
         const duplicatePrice = await send('/api/garment-prices', {
             method: 'POST', token: adminToken,
             body: { garmentName: 'Shirt', service: serviceId, price: 21 }
         });
         assert.equal(duplicatePrice.response.status, 409);
+        const secondPriceCreate = await send('/api/garment-prices', {
+            method: 'POST', token: adminToken,
+            body: {
+                category: 'Clothing',
+                garmentName: 'Pant',
+                service: serviceId,
+                price: 5
+            }
+        });
+        assert.equal(secondPriceCreate.response.status, 201);
+        const secondPriceId = secondPriceCreate.data.data._id;
 
         const slotDate = new Date(Date.now() + 3 * 86400000);
         const slotCreate = await send('/api/pickup-slots', {
@@ -156,10 +294,26 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
         assert.equal(slotCreate.response.status, 201);
         const slotId = slotCreate.data.data._id;
         assert.equal((await send(`/api/pickup-slots/${slotId}`)).response.status, 200);
+        assert.equal((await send('/api/pickup-slots/manage', {
+            token: customerToken
+        })).response.status, 403);
+        assert.equal((await send('/api/pickup-slots/manage', {
+            token: adminToken
+        })).response.status, 200);
+        const pastSlot = await send('/api/pickup-slots', {
+            method: 'POST', token: adminToken,
+            body: {
+                slotDate: new Date(Date.now() - 86400000).toISOString(),
+                startTime: '09:00',
+                endTime: '11:00',
+                capacity: 2
+            }
+        });
+        assert.equal(pastSlot.response.status, 400);
         const extraSlotCreate = await send('/api/pickup-slots', {
             method: 'POST', token: adminToken,
             body: {
-                slotDate: new Date(Date.now() + 4 * 86400000).toISOString(),
+                slotDate: slotDate.toISOString(),
                 startTime: '12:00',
                 endTime: '14:00',
                 capacity: 3
@@ -172,6 +326,38 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
             body: { capacity: 4 }
         });
         assert.equal(slotUpdate.response.status, 200);
+        const inactiveSlotCreate = await send('/api/pickup-slots', {
+            method: 'POST', token: adminToken,
+            body: {
+                slotDate: slotDate.toISOString(),
+                startTime: '15:00',
+                endTime: '16:00',
+                capacity: 2,
+                isActive: false
+            }
+        });
+        assert.equal(inactiveSlotCreate.response.status, 201);
+        const availableSlots = await send('/api/pickup-slots/available');
+        assert.equal(availableSlots.response.status, 200);
+        assert.equal(availableSlots.data.data.length, 2);
+        assert.ok(availableSlots.data.data.every((slot) =>
+            new Date(`${slot.slotDate.slice(0, 10)}T${slot.startTime}:00+05:30`) > new Date()
+        ));
+        await send(`/api/garment-prices/${priceId}`, {
+            method: 'PUT', token: adminToken, body: { isActive: false }
+        });
+        const inactivePriceBooking = await send('/api/orders', {
+            method: 'POST', token: customerToken,
+            body: {
+                pickupSlot: slotId,
+                pickupAddress: 'Inactive price test address',
+                items: [{ garmentPrice: priceId, quantity: 1 }]
+            }
+        });
+        assert.equal(inactivePriceBooking.response.status, 400);
+        await send(`/api/garment-prices/${priceId}`, {
+            method: 'PUT', token: adminToken, body: { isActive: true }
+        });
 
         const invalidOrder = await send('/api/orders', {
             method: 'POST', token: customerToken,
@@ -189,20 +375,42 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
             body: {
                 pickupSlot: slotId,
                 pickupAddress: 'Test address',
-                items: [{ garmentPrice: priceId, quantity: 2 }]
+                items: [
+                    { garmentPrice: priceId, quantity: 2 },
+                    { garmentPrice: secondPriceId, quantity: 1 }
+                ]
             }
         });
         assert.equal(firstOrderResult.response.status, 201);
         const firstOrder = firstOrderResult.data.data;
         const firstOrderId = firstOrder._id;
         const pickupDay = slotDate.toISOString().slice(0, 10);
-        assert.equal(firstOrder.totalAmount, 40);
+        assert.equal(firstOrder.totalAmount, 45);
+        assert.equal(
+            new Date(firstOrder.pickupTime).toISOString(),
+            new Date(`${pickupDay}T09:00:00+05:30`).toISOString()
+        );
+        assert.equal(firstOrder.items.length, 2);
         assert.equal(firstOrder.items[0].garmentPrice.service.serviceName, 'Washing');
+        const rescheduleBookedSlot = await send(`/api/pickup-slots/${slotId}`, {
+            method: 'PUT', token: adminToken, body: { startTime: '10:00' }
+        });
+        assert.equal(rescheduleBookedSlot.response.status, 409);
+
+        const duplicateBooking = await send('/api/orders', {
+            method: 'POST', token: customerToken,
+            body: {
+                pickupSlot: slotId,
+                pickupAddress: 'Duplicate test address',
+                items: [{ garmentPrice: priceId, quantity: 1 }]
+            }
+        });
+        assert.equal(duplicateBooking.response.status, 409);
 
         const secondOrderResult = await send('/api/orders', {
             method: 'POST', token: customerToken,
             body: {
-                pickupSlot: slotId,
+                pickupSlot: extraSlotId,
                 pickupAddress: 'Second test address',
                 items: [{ garmentPrice: priceId, quantity: 3 }]
             }
@@ -246,9 +454,75 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
             body: {
                 name: 'Other Customer',
                 email: 'other@example.test',
+                phone: '+919876543211',
                 password: 'OtherPassword123!'
             }
         });
+        const raceSlotCreate = await send('/api/pickup-slots', {
+            method: 'POST', token: adminToken,
+            body: {
+                slotDate: slotDate.toISOString(),
+                startTime: '18:00',
+                endTime: '20:00',
+                capacity: 1
+            }
+        });
+        assert.equal(raceSlotCreate.response.status, 201);
+        const raceSlotId = raceSlotCreate.data.data._id;
+        const raceResults = await Promise.all([
+            send('/api/orders', {
+                method: 'POST', token: customerToken,
+                body: {
+                    pickupSlot: raceSlotId,
+                    pickupAddress: 'Concurrent first address',
+                    items: [{ garmentPrice: priceId, quantity: 1 }]
+                }
+            }),
+            send('/api/orders', {
+                method: 'POST', token: otherCustomer.data.data.token,
+                body: {
+                    pickupSlot: raceSlotId,
+                    pickupAddress: 'Concurrent second address',
+                    items: [{ garmentPrice: priceId, quantity: 1 }]
+                }
+            })
+        ]);
+        assert.deepEqual(
+            raceResults.map((result) => result.response.status).sort(),
+            [201, 409]
+        );
+        const raceOrderId = raceResults.find(
+            (result) => result.response.status === 201
+        ).data.data._id;
+        const fullSlotCreate = await send('/api/pickup-slots', {
+            method: 'POST', token: adminToken,
+            body: {
+                slotDate: slotDate.toISOString(),
+                startTime: '16:00',
+                endTime: '18:00',
+                capacity: 1
+            }
+        });
+        assert.equal(fullSlotCreate.response.status, 201);
+        const fullSlotId = fullSlotCreate.data.data._id;
+        const lastCapacityBooking = await send('/api/orders', {
+            method: 'POST', token: customerToken,
+            body: {
+                pickupSlot: fullSlotId,
+                pickupAddress: 'Capacity test address',
+                items: [{ garmentPrice: priceId, quantity: 1 }]
+            }
+        });
+        assert.equal(lastCapacityBooking.response.status, 201);
+        const overCapacityBooking = await send('/api/orders', {
+            method: 'POST', token: otherCustomer.data.data.token,
+            body: {
+                pickupSlot: fullSlotId,
+                pickupAddress: 'Over capacity test address',
+                items: [{ garmentPrice: priceId, quantity: 1 }]
+            }
+        });
+        assert.equal(overCapacityBooking.response.status, 409);
         const crossOwner = await send(`/api/orders/${firstOrderId}`, {
             token: otherCustomer.data.data.token
         });
@@ -273,27 +547,35 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
         assert.equal(itemUpdate.response.status, 200);
         assert.equal((await Order.findById(secondOrderId)).totalAmount, 100);
 
-        const staff = await User.create({
-            name: 'Delivery Staff',
-            email: 'staff@example.test',
-            password: 'StaffPassword123!',
-            role: 'delivery_staff'
-        });
         const deliveryCreate = await send('/api/deliveries', {
             method: 'POST', token: adminToken,
-            body: { order: firstOrderId, deliveryStaff: staff.id }
+            body: { order: firstOrderId, deliveryStaff: staff._id }
         });
         assert.equal(deliveryCreate.response.status, 201);
         const deliveryId = deliveryCreate.data.data._id;
+        const inactiveStaff = await send('/api/users', {
+            method: 'POST', token: adminToken,
+            body: {
+                name: 'Inactive Delivery Staff',
+                email: 'inactive-staff@example.test',
+                phone: '+919876543215',
+                password: 'InactiveStaff123!',
+                role: 'delivery',
+                isActive: false
+            }
+        });
+        assert.equal(inactiveStaff.response.status, 201);
+        const inactiveAssignment = await send('/api/deliveries', {
+            method: 'POST', token: adminToken,
+            body: { order: secondOrderId, deliveryStaff: inactiveStaff.data.data._id }
+        });
+        assert.equal(inactiveAssignment.response.status, 400);
+        assert.equal((await send(`/api/users/${inactiveStaff.data.data._id}`, {
+            method: 'DELETE', token: adminToken
+        })).response.status, 204);
         assert.equal((await send('/api/deliveries', {
             token: adminToken
         })).response.status, 200);
-        const staffLogin = await send('/api/auth/login', {
-            method: 'POST',
-            body: { email: staff.email, password: 'StaffPassword123!' }
-        });
-        assert.equal(staffLogin.response.status, 200);
-        const staffToken = staffLogin.data.data.token;
         const assignedOrders = await send('/api/orders', { token: staffToken });
         assert.equal(assignedOrders.data.data.pagination.total, 1);
         const deliveryDetails = await send(`/api/deliveries/${deliveryId}`, {
@@ -332,8 +614,48 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
             token: customerToken
         });
         assert.equal(invoice.response.status, 200);
-        assert.match(invoice.data, /Invoice: INV-ORD-/);
-        invoiceFiles.push(path.join(__dirname, '..', 'invoices', `invoice-${firstOrderId}.txt`));
+        assert.match(invoice.response.headers.get('content-type'), /application\/pdf/);
+        assert.match(invoice.data, /^%PDF-/);
+        assert.equal((await send(`/api/orders/${firstOrderId}/invoice`, {
+            token: otherCustomer.data.data.token
+        })).response.status, 404);
+        assert.equal((await send(`/api/orders/${firstOrderId}/invoice`, {
+            token: staffToken
+        })).response.status, 403);
+
+        const workload = await send(
+            `/api/reports/daily-workload?date=${pickupDay}`,
+            { token: adminToken }
+        );
+        assert.equal(workload.response.status, 200);
+        assert.deepEqual(workload.data.data.summary, [
+            { service: 'Washing', totalGarments: 10 }
+        ]);
+        assert.equal((await send(
+            `/api/reports/daily-workload?date=${pickupDay}`,
+            { token: customerToken }
+        )).response.status, 403);
+        assert.equal((await send(
+            '/api/reports/daily-workload?date=2026-02-31',
+            { token: adminToken }
+        )).response.status, 400);
+        assert.equal((await send('/api/users', {
+            token: staffToken
+        })).response.status, 403);
+
+        const profileUpdate = await send('/api/auth/profile', {
+            method: 'PUT',
+            token: customerToken,
+            body: { name: 'Updated Query Customer', phone: '+91 98765 43216' }
+        });
+        assert.equal(profileUpdate.response.status, 200);
+        assert.equal(profileUpdate.data.data.user.role, 'customer');
+        assert.equal(profileUpdate.data.data.user.phone, '+919876543216');
+        assert.equal((await send('/api/auth/profile', {
+            method: 'PUT',
+            token: customerToken,
+            body: { role: 'admin' }
+        })).response.status, 400);
 
         const cancel = await send(`/api/orders/${secondOrderId}/cancel`, {
             method: 'POST', token: customerToken, body: {}
@@ -351,12 +673,66 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
             body: {
                 name: 'Managed User',
                 email: 'managed@example.test',
+                phone: '+919876543213',
                 password: 'ManagedPassword123!',
                 role: 'customer'
             }
         });
         assert.equal(userCreate.response.status, 201);
         const managedUserId = userCreate.data.data._id;
+        const managedStaff = await send('/api/users', {
+            method: 'POST', token: adminToken,
+            body: {
+                name: 'Managed Delivery Staff',
+                email: 'managed-staff@example.test',
+                phone: '+919876543214',
+                password: 'ManagedStaff123!',
+                role: 'delivery'
+            }
+        });
+        assert.equal(managedStaff.response.status, 201);
+        assert.equal(managedStaff.data.data.role, 'delivery');
+        assert.equal(managedStaff.data.data.phone, '+919876543214');
+        const managedStaffLogin = await send('/api/auth/login', {
+            method: 'POST',
+            body: {
+                email: 'managed-staff@example.test',
+                password: 'ManagedStaff123!'
+            }
+        });
+        assert.equal(managedStaffLogin.response.status, 200);
+        const managedStaffToken = managedStaffLogin.data.data.token;
+        const deactivatedStaff = await send(
+            `/api/users/${managedStaff.data.data._id}`,
+            { method: 'PUT', token: adminToken, body: { isActive: false } }
+        );
+        assert.equal(deactivatedStaff.response.status, 200);
+        assert.equal(deactivatedStaff.data.data.isActive, false);
+        assert.equal((await send('/api/auth/profile', {
+            token: managedStaffToken
+        })).response.status, 401);
+        assert.equal((await send('/api/auth/login', {
+            method: 'POST',
+            body: {
+                email: 'managed-staff@example.test',
+                password: 'ManagedStaff123!'
+            }
+        })).response.status, 401);
+        const reactivatedStaff = await send(
+            `/api/users/${managedStaff.data.data._id}`,
+            { method: 'PUT', token: adminToken, body: { isActive: true } }
+        );
+        assert.equal(reactivatedStaff.response.status, 200);
+        assert.equal((await send('/api/auth/login', {
+            method: 'POST',
+            body: {
+                email: 'managed-staff@example.test',
+                password: 'ManagedStaff123!'
+            }
+        })).response.status, 200);
+        assert.equal((await send(`/api/users/${managedStaff.data.data._id}`, {
+            method: 'DELETE', token: adminToken
+        })).response.status, 204);
         assert.equal((await send('/api/users', {
             token: adminToken
         })).response.status, 200);
@@ -370,7 +746,12 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
             method: 'DELETE', token: adminToken
         })).response.status, 204);
 
-        for (const id of [firstOrderId, secondOrderId]) {
+        for (const id of [
+            firstOrderId,
+            secondOrderId,
+            lastCapacityBooking.data.data._id,
+            raceOrderId
+        ]) {
             const removed = await send(`/api/orders/${id}`, {
                 method: 'DELETE', token: adminToken
             });
@@ -382,8 +763,20 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
         assert.equal((await send(`/api/pickup-slots/${extraSlotId}`, {
             method: 'DELETE', token: adminToken
         })).response.status, 204);
+        assert.equal((await send(`/api/pickup-slots/${fullSlotId}`, {
+            method: 'DELETE', token: adminToken
+        })).response.status, 204);
+        assert.equal((await send(`/api/pickup-slots/${raceSlotId}`, {
+            method: 'DELETE', token: adminToken
+        })).response.status, 204);
+        assert.equal((await send(`/api/pickup-slots/${inactiveSlotCreate.data.data._id}`, {
+            method: 'DELETE', token: adminToken
+        })).response.status, 204);
 
         assert.equal((await send(`/api/garment-prices/${priceId}`, {
+            method: 'DELETE', token: adminToken
+        })).response.status, 204);
+        assert.equal((await send(`/api/garment-prices/${secondPriceId}`, {
             method: 'DELETE', token: adminToken
         })).response.status, 204);
         assert.equal((await send(`/api/services/${serviceId}`, {
@@ -411,12 +804,13 @@ test('MongoDB CRUD, ownership, populated references, and order queries', {
         if (server) {
             await new Promise((resolve) => server.close(resolve));
         }
-        for (const file of invoiceFiles) {
-            await fs.unlink(file).catch((error) => {
-                if (error.code !== 'ENOENT') throw error;
-            });
-        }
         await mongoose.connection.dropDatabase();
         await mongoose.disconnect();
+        await fs.rm(invoiceDirectory, { recursive: true, force: true });
+        if (previousInvoiceDirectory === undefined) {
+            delete process.env.INVOICE_DIRECTORY;
+        } else {
+            process.env.INVOICE_DIRECTORY = previousInvoiceDirectory;
+        }
     }
 });

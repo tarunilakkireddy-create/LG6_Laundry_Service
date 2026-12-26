@@ -11,7 +11,7 @@
     { "key": "customerToken", "value": "" },
     { "key": "otherCustomerToken", "value": "" },
     { "key": "otherCustomerEmail", "value": "other-customer@example.test" },
-    { "key": "otherCustomerPassword", "value": "OtherCustomerPassword123!" },
+    { "key": "otherCustomerPassword", "value": "" },
     { "key": "customerId", "value": "" },
     { "key": "deliveryStaffToken", "value": "" },
     { "key": "invalidToken", "value": "invalid.token.value" },
@@ -19,7 +19,7 @@
     { "key": "adminEmail", "value": "" },
     { "key": "adminPassword", "value": "" },
     { "key": "customerEmail", "value": "customer@example.test" },
-    { "key": "customerPassword", "value": "CustomerPassword123!" },
+    { "key": "customerPassword", "value": "" },
     { "key": "serviceId", "value": "1" },
     { "key": "garmentPriceId", "value": "1" },
     { "key": "pickupSlotId", "value": "1" },
@@ -40,7 +40,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\"name\":\"Postman Customer\",\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\",\"role\":\"admin\"}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\"name\":\"Postman Customer\",\"email\":\"{{customerEmail}}\",\"phone\":\"+919876543210\",\"password\":\"{{customerPassword}}\",\"role\":\"admin\"}", "options": { "raw": { "language": "json" } } },
             "url": "{{baseUrl}}/api/auth/register"
           }
         },
@@ -49,7 +49,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\"name\":\"Duplicate\",\"email\":\"{{customerEmail}}\",\"password\":\"{{customerPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\"name\":\"Duplicate\",\"email\":\"{{customerEmail}}\",\"phone\":\"+919876543210\",\"password\":\"{{customerPassword}}\"}", "options": { "raw": { "language": "json" } } },
             "url": "{{baseUrl}}/api/auth/register"
           }
         },
@@ -69,7 +69,7 @@
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
-            "body": { "mode": "raw", "raw": "{\"name\":\"Other Customer\",\"email\":\"{{otherCustomerEmail}}\",\"password\":\"{{otherCustomerPassword}}\"}", "options": { "raw": { "language": "json" } } },
+            "body": { "mode": "raw", "raw": "{\"name\":\"Other Customer\",\"email\":\"{{otherCustomerEmail}}\",\"phone\":\"+919876543211\",\"password\":\"{{otherCustomerPassword}}\"}", "options": { "raw": { "language": "json" } } },
             "url": "{{baseUrl}}/api/auth/register"
           }
         },
@@ -258,12 +258,12 @@
         {
           "name": "Admin - create user",
           "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('managedUserId', pm.response.json().data.id);"], "type": "text/javascript" } }],
-          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Managed User\",\"email\":\"managed@example.test\",\"password\":\"ManagedPassword123!\",\"role\":\"customer\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Managed User\",\"email\":\"managed@example.test\",\"phone\":\"+919876543212\",\"password\":\"ManagedPassword123!\",\"role\":\"customer\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
         },
         {
           "name": "Admin - create delivery staff user",
           "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('deliveryStaffId', pm.response.json().data.id);"], "type": "text/javascript" } }],
-          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Delivery Staff\",\"email\":\"{{deliveryStaffEmail}}\",\"password\":\"{{deliveryStaffPassword}}\",\"role\":\"delivery_staff\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Delivery Staff\",\"email\":\"{{deliveryStaffEmail}}\",\"phone\":\"+919876543213\",\"password\":\"{{deliveryStaffPassword}}\",\"role\":\"delivery_staff\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
         },
         {
           "name": "Delivery staff login",
@@ -292,7 +292,7 @@
         {
           "name": "Admin - create delivery staff",
           "event": [{ "listen": "test", "script": { "exec": ["if (pm.response.code === 201) pm.collectionVariables.set('deliveryStaffId', pm.response.json().data._id);"], "type": "text/javascript" } }],
-          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Delivery Staff\",\"email\":\"delivery@example.test\",\"password\":\"DeliveryPassword123!\",\"role\":\"delivery_staff\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
+          "request": { "method": "POST", "header": [{ "key": "Authorization", "value": "Bearer {{adminToken}}" }, { "key": "Content-Type", "value": "application/json" }], "body": { "mode": "raw", "raw": "{\"name\":\"Delivery Staff\",\"email\":\"delivery@example.test\",\"phone\":\"+919876543214\",\"password\":\"DeliveryPassword123!\",\"role\":\"delivery\"}", "options": { "raw": { "language": "json" } } }, "url": "{{baseUrl}}/api/users" }
         },
         {
           "name": "Delivery staff login",

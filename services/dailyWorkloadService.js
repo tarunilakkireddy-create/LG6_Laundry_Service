@@ -24,7 +24,8 @@ async function generateDailyWorkload(date) {
         JOIN order_items oi ON oi.order_id = o.id
         JOIN garment_prices gp ON gp.id = oi.garment_price_id
         JOIN services s ON s.id = gp.service_id
-        WHERE substr(o.created_at, 1, 10) = ?
+        JOIN pickup_slots ps ON ps.id = o.pickup_slot_id
+        WHERE ps.slot_date = ?
           AND o.status != 'Cancelled'
         ORDER BY oi.id
     `).iterate(date);

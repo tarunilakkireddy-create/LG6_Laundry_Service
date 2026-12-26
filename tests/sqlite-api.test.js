@@ -14,6 +14,7 @@ let adminToken;
 let otherCustomerToken;
 let orderId;
 let reportDate;
+let previousInvoiceDirectory;
 
 async function request(url, options = {}) {
     return fetch(`${baseUrl}${url}`, options);
@@ -29,10 +30,13 @@ function jsonOptions(method, token, body) {
     };
 }
 
-async function register(email, name) {
+async function register(email, name, role) {
     const response = await request(
         '/api/auth/register',
-        jsonOptions('POST', null, { name, email, password: 'TestPass123!' })
+        jsonOptions('POST', null, {
+            name, email, phone: '+919876543210', password: 'TestPass123!',
+            ...(role ? { role } : {})
+        })
     );
     const body = await response.json();
     assert.equal(response.status, 201);
@@ -41,6 +45,8 @@ async function register(email, name) {
 
 before(async () => {
     tempDirectory = await fs.mkdtemp(path.join(os.tmpdir(), 'lg6-laundry-test-'));
+    previousInvoiceDirectory = process.env.INVOICE_DIRECTORY;
+    process.env.INVOICE_DIRECTORY = path.join(tempDirectory, 'invoices');
     process.env.NODE_ENV = 'test';
     process.env.SQLITE_PATH = path.join(tempDirectory, 'test.sqlite');
     process.env.JWT_SECRET = 'test-only-secret-with-sufficient-length';
@@ -80,14 +86,13 @@ after(async () => {
         });
     }
     if (db) db.close();
-    if (orderId) {
-        await fs.unlink(path.join(__dirname, '..', 'invoices', `invoice-${orderId}.txt`))
-            .catch((error) => {
-                if (error.code !== 'ENOENT') throw error;
-            });
-    }
     if (tempDirectory) {
         await fs.rm(tempDirectory, { recursive: true, force: true });
+    }
+    if (previousInvoiceDirectory === undefined) {
+        delete process.env.INVOICE_DIRECTORY;
+    } else {
+        process.env.INVOICE_DIRECTORY = previousInvoiceDirectory;
     }
 });
 
@@ -96,12 +101,13 @@ test('health endpoint and registered authentication flows', async () => {
     assert.equal(health.status, 200);
     assert.equal((await health.json()).success, true);
 
-    customerToken = await register('customer@example.test', 'Test Customer');
+    customerToken = await register('customer@example.test', 'Test Customer', 'admin');
     const duplicate = await request(
         '/api/auth/register',
         jsonOptions('POST', null, {
             name: 'Another Customer',
             email: 'CUSTOMER@example.test',
+            phone: '+919876543210',
             password: 'TestPass123!'
         })
     );
@@ -171,6 +177,26 @@ test('authentication and role checks protect routes', async () => {
         headers: { authorization: `Bearer ${customerToken}` }
     });
     assert.equal(profile.status, 200);
+    assert.equal((await profile.json()).data.role, 'customer');
+    const customerDeliveries = await request('/api/deliveries', {
+        headers: { authorization: `Bearer ${customerToken}` }
+    });
+    assert.equal(customerDeliveries.status, 403);
+    const updatedProfile = await request('/api/auth/profile', jsonOptions(
+        'PUT',
+        customerToken,
+        { name: 'Updated Customer', phone: '+91 98765 43216' }
+    ));
+    assert.equal(updatedProfile.status, 200);
+    const updatedProfileData = (await updatedProfile.json()).data;
+    assert.equal(updatedProfileData.name, 'Updated Customer');
+    assert.equal(updatedProfileData.phone, '+919876543216');
+    const attemptedRoleChange = await request('/api/auth/profile', jsonOptions(
+        'PUT',
+        customerToken,
+        { role: 'admin' }
+    ));
+    assert.equal(attemptedRoleChange.status, 400);
 });
 
 test('JOIN endpoint works and unowned/missing order details return not found', async () => {
@@ -211,12 +237,11 @@ test('order totals come from stored prices and details enforce ownership', async
     assert.equal(order.total_amount, 40);
     assert.equal(order.status, 'Pending');
     assert.equal(order.items[0].item_total, 40);
-    reportDate = order.created_at.slice(0, 10);
-
     const details = await request(`/api/orders/${orderId}/details`, {
         headers: { authorization: `Bearer ${customerToken}` }
     });
     assert.equal(details.status, 200);
+    reportDate = (await details.json()).data.slot_date;
 
     const otherOwner = await request(`/api/orders/${orderId}/details`, {
         headers: { authorization: `Bearer ${otherCustomerToken}` }
@@ -236,16 +261,31 @@ test('admin CRUD, order-item repricing, and assigned delivery progress work', as
         jsonOptions('POST', adminToken, {
             name: 'Temporary Staff',
             email: 'staff@example.test',
+            phone: '+919876543211',
             password: 'StaffPass123!',
-            role: 'delivery_staff'
+            role: 'delivery'
         })
     );
     assert.equal(userCreate.status, 201);
     const staff = (await userCreate.json()).data;
+    assert.equal(staff.role, 'delivery_staff');
     const storedStaffPassword = db.prepare(
         'SELECT password FROM users WHERE id = ?'
     ).get(staff.id).password;
     assert.notEqual(storedStaffPassword, 'StaffPass123!');
+    const inactiveStaffResponse = await request(
+        '/api/users',
+        jsonOptions('POST', adminToken, {
+            name: 'Inactive Staff',
+            email: 'inactive-staff@example.test',
+            phone: '+919876543215',
+            password: 'InactivePass123!',
+            role: 'delivery_staff',
+            isActive: false
+        })
+    );
+    assert.equal(inactiveStaffResponse.status, 201);
+    const inactiveStaff = (await inactiveStaffResponse.json()).data;
     assert.equal((await request('/api/users', {
         headers: { authorization: `Bearer ${adminToken}` }
     })).status, 200);
@@ -258,6 +298,7 @@ test('admin CRUD, order-item repricing, and assigned delivery progress work', as
         jsonOptions('POST', adminToken, {
             name: 'Temporary Customer',
             email: 'temporary@example.test',
+            phone: '+919876543212',
             password: 'Temporary123!',
             role: 'customer'
         })
@@ -389,6 +430,14 @@ test('admin CRUD, order-item repricing, and assigned delivery progress work', as
         })
     );
     assert.equal(deliveryResponse.status, 201);
+    const inactiveAssignment = await request(
+        '/api/deliveries',
+        jsonOptions('POST', adminToken, {
+            order_id: orderId,
+            delivery_staff_id: inactiveStaff.id
+        })
+    );
+    assert.equal(inactiveAssignment.status, 400);
     const delivery = (await deliveryResponse.json()).data;
     assert.equal((await request('/api/deliveries', {
         headers: { authorization: `Bearer ${adminToken}` }
@@ -431,6 +480,28 @@ test('admin CRUD, order-item repricing, and assigned delivery progress work', as
         `/api/deliveries/${delivery.id}`,
         jsonOptions('PUT', staffToken, { delivery_status: 'delivered' })
     )).status, 200);
+    const deactivatedStaff = await request(
+        `/api/users/${staff.id}`,
+        jsonOptions('PUT', adminToken, { isActive: false })
+    );
+    assert.equal(deactivatedStaff.status, 200);
+    assert.equal((await deactivatedStaff.json()).data.isActive, false);
+    assert.equal((await request('/api/auth/profile', {
+        headers: { authorization: `Bearer ${staffToken}` }
+    })).status, 401);
+    assert.equal((await request('/api/auth/login', jsonOptions('POST', null, {
+        email: 'staff@example.test',
+        password: 'StaffPass123!'
+    }))).status, 401);
+    const reactivatedStaff = await request(
+        `/api/users/${staff.id}`,
+        jsonOptions('PUT', adminToken, { isActive: true })
+    );
+    assert.equal(reactivatedStaff.status, 200);
+    assert.equal((await request('/api/auth/login', jsonOptions('POST', null, {
+        email: 'staff@example.test',
+        password: 'StaffPass123!'
+    }))).status, 200);
     const finalOrder = await request(`/api/orders/${orderId}`, {
         headers: { authorization: `Bearer ${customerToken}` }
     });
@@ -441,6 +512,10 @@ test('admin CRUD, order-item repricing, and assigned delivery progress work', as
         headers: { authorization: `Bearer ${adminToken}` }
     })).status, 204);
     assert.equal((await request(`/api/users/${staff.id}`, {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${adminToken}` }
+    })).status, 204);
+    assert.equal((await request(`/api/users/${inactiveStaff.id}`, {
         method: 'DELETE',
         headers: { authorization: `Bearer ${adminToken}` }
     })).status, 204);
@@ -463,10 +538,9 @@ test('invoice and streamed workload report use the created order', async () => {
         headers: { authorization: `Bearer ${customerToken}` }
     });
     assert.equal(invoice.status, 200);
-    const invoiceText = await invoice.text();
-    assert.match(invoiceText, /Invoice: INV-ORD-/);
-    assert.match(invoiceText, /Shirt \| Washing \| 2/);
-    assert.match(invoiceText, /Total: INR 40\.00/);
+    assert.match(invoice.headers.get('content-type'), /application\/pdf/);
+    const invoiceBytes = Buffer.from(await invoice.arrayBuffer());
+    assert.equal(invoiceBytes.toString('ascii', 0, 5), '%PDF-');
 
     const forbiddenInvoice = await request(`/api/orders/${orderId}/invoice`, {
         headers: { authorization: `Bearer ${otherCustomerToken}` }
